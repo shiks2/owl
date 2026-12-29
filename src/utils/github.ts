@@ -93,7 +93,7 @@ export async function fetchRepoTree(
 
 export function getImportantFiles(tree: TreeItem[], maxFiles = 15): TreeItem[] {
   const ignorePatterns = [
-    /node_modules\//,
+    /(^|\/)node_modules\//,
     /(^|\/)\./, // hidden files/folders (.git, .vscode, .DS_Store)
     /:Zone\.Identifier$/i, // Windows NTFS Zone.Identifier streams
     /(^|\/)(Thumbs\.db|desktop\.ini)$/i, // Windows metadata
@@ -107,9 +107,9 @@ export function getImportantFiles(tree: TreeItem[], maxFiles = 15): TreeItem[] {
     /\.(mp4|webm|wav|mp3|ogg)$/i,
     /\.(pdf|docx?|xlsx?|pptx?)$/i,
     /\.(bin|exe|dll|so|dylib)$/i,
-    /dist\//,
-    /build\//,
-    /out\//
+    /(^|\/)dist\//,
+    /(^|\/)build\//,
+    /(^|\/)out\//
   ];
 
   const validFiles = tree.filter((file) => {

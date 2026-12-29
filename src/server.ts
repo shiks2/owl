@@ -15,8 +15,12 @@ import {
   getImportantFiles,
   fetchFileContents
 } from "./utils/github";
-import { generateRepoMap, generateQuestions, evaluateAnswer } from "./utils/ai";
-import type { Question, AnswerState } from "./types";
+import {
+  generateRepoMap,
+  generateQuestions,
+  evaluateAnswerWithContext
+} from "./utils/ai";
+import type { Question, AnswerState, RepoMap } from "./types";
 
 // Stream a known piece of text as an assistant UI message WITHOUT calling a
 // model. The fp8 Llama model tends to loop/repeat when asked to reproduce a
@@ -48,6 +52,32 @@ export class ChatAgent extends AIChatAgent<Env> {
   // Wait for MCP connections to be re-established after hibernation before
   // processing a message, so MCP tools aren't intermittently missing.
   waitForMcpConnections = true;
+  private pendingReset: Promise<void> | null = null;
+
+  protected override resetTurnState(): void {
+    super.resetTurnState();
+    const reset = (async () => {
+      try {
+        await this.ctx.storage.delete([
+          "repoMap",
+          "questions",
+          "currentQuestionIndex",
+          "answers"
+        ]);
+        await this.ctx.storage.put("state", "idle");
+        this.broadcast(JSON.stringify({ type: "clear-status" }));
+      } catch (error) {
+        console.error("Failed to reset interview state:", error);
+      }
+    })();
+    this.pendingReset = reset;
+    const cleanup = reset.finally(() => {
+      if (this.pendingReset === reset) {
+        this.pendingReset = null;
+      }
+    });
+    this.ctx.waitUntil?.(cleanup);
+  }
 
   onStart() {
     // Configure OAuth popup behavior for MCP servers that require authentication
@@ -78,6 +108,10 @@ export class ChatAgent extends AIChatAgent<Env> {
   }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
+    while (this.pendingReset) {
+      await this.pendingReset;
+    }
+
     const lastMessage = this.messages[this.messages.length - 1];
     let textContent = "";
     if (lastMessage.parts) {
@@ -203,11 +237,28 @@ export class ChatAgent extends AIChatAgent<Env> {
         );
       }
 
+      const repoMap = await this.ctx.storage.get<RepoMap>("repoMap");
+
       this.broadcast(
         JSON.stringify({ type: "status", status: "Evaluating your answer..." })
       );
-      const feedback = await evaluateAnswer(this.env, question, textContent);
-      this.broadcast(JSON.stringify({ type: "clear-status" }));
+
+      let feedback: { passed: boolean; feedback: string };
+      try {
+        feedback = await evaluateAnswerWithContext(
+          this.env,
+          question,
+          textContent,
+          repoMap
+        );
+      } catch (error) {
+        console.error("Failed to evaluate interview answer:", error);
+        return textMessageStreamResponse(
+          "Sorry, I couldn't evaluate your answer right now. Please try submitting your answer again."
+        );
+      } finally {
+        this.broadcast(JSON.stringify({ type: "clear-status" }));
+      }
 
       let answers =
         (await this.ctx.storage.get<AnswerState[]>("answers")) ?? [];
